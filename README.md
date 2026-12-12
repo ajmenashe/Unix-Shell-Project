@@ -39,7 +39,6 @@ make clean        # remove build output
 - **72 shell tests** (`tests/run_tests.sh`) pipe input into `./myshell` and compare its output and exit status;
   they cover redirection, pipes, built-ins, and Ctrl+C (SIGINT is sent to the shell's process group, as a terminal does)
 
-(When run as root, as in Docker, the unreadable-file test is skipped.)
 All of them also run under Valgrind and under AddressSanitizer + UBSan, on Linux in CI.
 The code is about 700 lines of C in `src/*.c` (880 with headers).
 
