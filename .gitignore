@@ -1,0 +1,15 @@
+# Build output
+myshell
+tests/test_parse
+*.o
+*.d
+*.dSYM/
+
+# Files created by manual testing
+out.txt
+
+# Private notes
+notes/
+
+# macOS
+.DS_Store
