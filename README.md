@@ -93,7 +93,6 @@ myshell> pwd
 myshell> cd /nonexistent
 myshell: cd: /nonexistent: No such file or directory
 myshell> exit
-myshell>
 ```
 
 ## How I used AI tools
