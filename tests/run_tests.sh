@@ -193,7 +193,7 @@ check "pipe: shell keeps running after a refused line" $'a | b | c\necho ok\n' \
 #   survive, FIRST_COMMAND must end early, and the output must be exactly
 #   ready, the newline printed by the handler, alive.
 sigint_test() {
-    local name=$1 cmd=$2 wait_child=$3
+    local name=$1 cmd=$2 wait_child=$3 count=${4:-1}
     local fifo="$T/sigfifo.$$" out="$T/sigout.$$" pid start elapsed
 
     rm -f "$fifo" "$out"
@@ -215,8 +215,12 @@ sigint_test() {
         fi
         sleep 0.1
     done
-    kill -INT -- "-$pid"       # what Ctrl+C does: SIGINT to the whole group
-    sleep 0.3
+    local newlines="" i
+    for ((i = 0; i < count; i++)); do
+        kill -INT -- "-$pid"   # what Ctrl+C does: SIGINT to the whole group
+        sleep 0.3              # apart, so two signals are not merged into one
+        newlines+=$'\n'       # the handler prints one newline per signal
+    done
     printf 'echo alive\n' >&3
     exec 3>&-                  # close our writer: the shell sees EOF and exits
     wait "$pid"
@@ -225,7 +229,7 @@ sigint_test() {
 
     local actual
     actual=$(cat "$out")
-    if [[ $actual == $'ready\n\nalive' && $status -eq 0 && $elapsed -lt 8 ]]; then
+    if [[ $actual == "ready"$'\n'"$newlines""alive" && $status -eq 0 && $elapsed -lt 8 ]]; then
         echo "PASS  $name"
         passed=$((passed + 1))
     else
@@ -247,6 +251,34 @@ check "a combined session: cd, redirect, pipe" \
       $'BANANA\nAPPLE'                                                                       0
 check "pipeline output goes into a file, then back through a pipe" \
       "printf b\\na\\n | sort > $T/sorted"$'\n'"cat < $T/sorted | cat"$'\n'                $'a\nb' 0
+
+# ---- Permissions, large data, repeated signals ----
+umask 022   # so the permissions of a new file are the same on every machine
+printf 'echo x > %s\n' "$T/perm" | $RUNNER "$SHELL_BIN" >/dev/null 2>&1
+perms=$(ls -l "$T/perm" | cut -c1-10)
+if [[ $perms == "-rw-r--r--" ]]; then
+    echo "PASS  a file created by > has permissions 0644"
+    passed=$((passed + 1))
+else
+    echo "FAIL  a file created by > has permissions 0644 (got [$perms])"
+    failed=$((failed + 1))
+fi
+
+echo secret > "$T/locked"
+chmod 000 "$T/locked"
+if [[ -r "$T/locked" ]]; then   # root can read any file (e.g. inside Docker)
+    echo "SKIP  < on an unreadable file (running as a user who can read it anyway)"
+else
+    check "< on an unreadable file: error, shell keeps running" \
+          "cat < $T/locked"$'\n'"echo still here"$'\n' \
+          "myshell: $T/locked: Permission denied"$'\n'"still here"                 0
+fi
+
+# 1,000,000 bytes is far more than a pipe holds, so the writer has to wait for the reader.
+check "pipe: more data than the pipe buffer holds" \
+      $'head -c 1000000 /dev/zero | wc -c\n'  "$(head -c 1000000 /dev/zero | wc -c)"  0
+
+sigint_test "Ctrl+C several times in a row: the shell survives every one" "" 0 3
 
 echo
 echo "$passed passed, $failed failed"
