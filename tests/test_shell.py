@@ -1,4 +1,6 @@
 """End-to-end tests: pipe input into the shell, check its output and exit status."""
+import os
+
 import pytest
 
 # ---- prompt loop ----
@@ -53,3 +55,44 @@ def test_parse(run_shell, text, expected):
 ])
 def test_exec(run_shell, text, expected):
     assert run_shell(text) == (expected, 0)
+
+
+# ---- built-ins: cd and exit ----
+# pwd is an external program, so it shows whether the shell's own directory
+# really changed. /tmp is a symlink on macOS, so ask for its real path.
+TMP_REAL = os.path.realpath("/tmp")
+
+
+@pytest.mark.parametrize("text, expected", [
+    pytest.param("echo a\nexit\necho b\n", "a\n", id="exit stops the shell"),
+    pytest.param("exit", "", id="exit as the last line"),
+    pytest.param("exit now\necho still here\n",
+                 "myshell: exit: too many arguments\nstill here\n",
+                 id="exit with an argument is an error"),
+    pytest.param("cd /\npwd\n", "/\n", id="cd changes the shell's directory"),
+    pytest.param("cd /tmp\npwd\n", TMP_REAL + "\n", id="cd /tmp"),
+    pytest.param("cd /\ncd /tmp\npwd\n", TMP_REAL + "\n",
+                 id="cd persists across commands"),
+    pytest.param("cd /no/such/dir\necho still here\n",
+                 "myshell: cd: /no/such/dir: No such file or directory\nstill here\n",
+                 id="cd to a missing directory"),
+    pytest.param("cd /etc/passwd\n",
+                 "myshell: cd: /etc/passwd: Not a directory\n", id="cd to a file"),
+    pytest.param("cd /\ncd /tmp /usr\npwd\n",
+                 "myshell: cd: too many arguments\n/\n", id="cd with two arguments"),
+    pytest.param("cdx\n", "myshell: cdx: No such file or directory\n",
+                 id="cdx is not the built-in"),
+])
+def test_builtins(run_shell, text, expected):
+    assert run_shell(text) == (expected, 0)
+
+
+def test_cd_without_argument_goes_home(run_shell):
+    env = {**os.environ, "HOME": "/"}
+    assert run_shell("cd /tmp\ncd\npwd\n", env=env) == ("/\n", 0)
+
+
+def test_cd_with_home_unset(run_shell):
+    env = {name: value for name, value in os.environ.items() if name != "HOME"}
+    expected = "myshell: cd: HOME not set\n/\n"
+    assert run_shell("cd /\ncd\npwd\n", env=env) == (expected, 0)
