@@ -22,7 +22,8 @@ A minimal Unix command interpreter (a small bash) written in C for Linux.
 `docs/memory.md` lists every buffer: where it lives, who owns it, where it is freed.
 
 ## Build and run
-Needs a C compiler (gcc or clang) and make. Valgrind is optional (Linux only).
+Needs a C compiler (gcc or clang) and make. The tests also need Python 3 with pytest
+(`requirements-dev.txt`). Valgrind is optional (Linux only).
 
 ```bash
 make              # build ./myshell (gcc -std=c11 -Wall -Wextra -Werror)
@@ -33,10 +34,18 @@ make asan         # rebuild with AddressSanitizer + UBSan and run the tests
 make clean        # remove build output
 ```
 
+If your Python doesn't allow installing packages system-wide (Homebrew on macOS), use a virtual environment:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+make test PYTHON=.venv/bin/python
+```
+
 ## Tests
 `make test` runs two kinds of tests (111 in total):
 - **39 unit tests** (`tests/test_parse.c`) call the parser directly with tricky inputs
-- **72 shell tests** (`tests/run_tests.sh`) pipe input into `./myshell` and compare its output and exit status;
+- **72 shell tests** (pytest, `tests/test_shell.py`) pipe input into `./myshell` and compare its output and exit status;
   they cover redirection, pipes, built-ins, and Ctrl+C (SIGINT is sent to the shell's process group, as a terminal does)
 
 All of them also run under Valgrind and under AddressSanitizer + UBSan, on Linux in CI.
@@ -62,7 +71,7 @@ The code is about 700 lines of C in `src/*.c` (880 with headers).
 Developed on macOS and built and tested on Linux in an Ubuntu 24.04 Docker container:
 
 ```bash
-make docker-build   # build the Ubuntu image (gcc, make, valgrind)
+make docker-build   # build the Ubuntu image (gcc, make, valgrind, pytest)
 make docker-shell   # open a shell in Ubuntu with this repo at /work
 make docker-test    # clean build + tests + Valgrind inside Ubuntu
 ```
