@@ -12,8 +12,8 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@v7
 
-      - name: Install valgrind
-        run: sudo apt-get update && sudo apt-get install -y valgrind
+      - name: Install valgrind and pytest
+        run: sudo apt-get update && sudo apt-get install -y valgrind python3-pytest
 
       - name: Build (gcc -Wall -Wextra -Werror)
         run: make

@@ -5,6 +5,11 @@ tests/test_parse
 *.d
 *.dSYM/
 
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
 # Files created by manual testing
 out.txt
 
