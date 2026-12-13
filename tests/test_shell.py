@@ -1,7 +1,9 @@
 """End-to-end tests: pipe input into the shell, check its output and exit status."""
 import os
+import signal
 import stat
 import subprocess
+import time
 
 import pytest
 
@@ -231,3 +233,47 @@ def test_cd_redirect_and_pipe(run_shell, tmp_path):
 def test_pipe_into_a_file_and_back(run_shell):
     text = "printf b\\na\\n | sort > sorted\ncat < sorted | cat\n"
     assert run_shell(text) == ("a\nb\n", 0)
+
+
+# ---- Ctrl+C ----
+# A terminal sends SIGINT to the whole foreground process group; killpg does the same.
+def wait_until(condition, what, timeout=10):
+    """Check condition() every 0.1 s until it is true, or fail the test."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            pytest.fail(f"timed out waiting for {what}")
+        time.sleep(0.1)
+
+
+def sleep_is_running(group):
+    # pgrep exits 0 if it finds a process named exactly "sleep" in the group
+    return subprocess.run(["pgrep", "-g", str(group), "-x", "sleep"],
+                          capture_output=True).returncode == 0
+
+
+@pytest.mark.parametrize("command, has_child, signals", [
+    pytest.param("sleep 30", True, 1, id="kills the running command"),
+    pytest.param("", False, 1, id="at an idle prompt"),
+    pytest.param("sleep 30 | cat", True, 1, id="kills both sides of a pipeline"),
+    pytest.param("", False, 3, id="several times in a row"),
+])
+def test_ctrl_c(start_shell, command, has_child, signals):
+    proc, output = start_shell()
+    start = time.monotonic()
+    proc.stdin.write(f"echo ready\n{command}\n")
+    proc.stdin.flush()
+    wait_until(lambda: "ready" in output.read_text(), "the shell to start")
+    if has_child:
+        wait_until(lambda: sleep_is_running(proc.pid), "sleep to start")
+
+    for _ in range(signals):
+        os.killpg(proc.pid, signal.SIGINT)
+        time.sleep(0.3)   # apart, so two signals are not merged into one
+
+    proc.stdin.write("echo alive\n")
+    proc.stdin.close()    # end of input: the shell exits
+    assert proc.wait(timeout=10) == 0
+    assert time.monotonic() - start < 8, "sleep was not interrupted"
+    # the handler prints one newline per signal
+    assert output.read_text() == "ready\n" + "\n" * signals + "alive\n"

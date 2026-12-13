@@ -44,3 +44,38 @@ def run_shell(tmp_path):
         return output, proc.returncode
 
     return run
+
+
+@pytest.fixture
+def start_shell(tmp_path):
+    """Return a function that starts the shell and leaves it running.
+
+    Unlike run_shell, the test writes to proc.stdin step by step. Output goes
+    to a file, so the test can read it while the shell is still running.
+    """
+    started = []
+    out_path = tmp_path / "output"
+
+    def start():
+        with out_path.open("w") as out:   # the shell gets its own copy of this fd
+            proc = subprocess.Popen(
+                RUNNER + [SHELL_BIN],
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                text=True,
+                cwd=tmp_path,
+                start_new_session=True,   # own process group, like a terminal job
+            )
+        started.append(proc)
+        return proc, out_path
+
+    yield start
+
+    # Runs after the test, passed or failed: leave no processes behind.
+    for proc in started:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass   # the whole group has already exited
+        proc.wait()
