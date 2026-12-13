@@ -22,7 +22,7 @@ def run_shell(tmp_path):
 
     It gives back (output, exit_status); output is stdout and stderr together.
     """
-    def run(text, env=None):
+    def run(text, env=None, **popen_options):
         proc = subprocess.Popen(
             RUNNER + [SHELL_BIN],
             stdin=subprocess.PIPE,
@@ -32,6 +32,7 @@ def run_shell(tmp_path):
             cwd=tmp_path,
             env=env,                 # None = inherit ours
             start_new_session=True,  # own process group: we can kill all of it
+            **popen_options,         # anything extra a test needs, e.g. umask
         )
         try:
             output, _ = proc.communicate(text, timeout=TIMEOUT)

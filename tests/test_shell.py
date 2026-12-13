@@ -1,5 +1,7 @@
 """End-to-end tests: pipe input into the shell, check its output and exit status."""
 import os
+import stat
+import subprocess
 
 import pytest
 
@@ -96,3 +98,66 @@ def test_cd_with_home_unset(run_shell):
     env = {name: value for name, value in os.environ.items() if name != "HOME"}
     expected = "myshell: cd: HOME not set\n/\n"
     assert run_shell("cd /\ncd\npwd\n", env=env) == (expected, 0)
+
+
+# ---- redirection ----
+# The shell runs inside the test's own tmp_path, so plain file names are safe.
+NO_BUILTIN_REDIRECT = "myshell: cd: redirection is not supported for built-ins\n"
+
+
+@pytest.mark.parametrize("text, expected", [
+    pytest.param("echo hi > a\ncat a\n", "hi\n", id="> writes to a file"),
+    pytest.param("echo hi > a\n", "", id="> prints nothing on the terminal"),
+    pytest.param("echo long line here > a\necho x > a\ncat a\n", "x\n",
+                 id="> empties an existing file"),
+    # tr, not wc: wc pads its number with spaces on macOS but not on Linux
+    pytest.param("echo one two three > a\ntr a-z A-Z < a\n", "ONE TWO THREE\n",
+                 id="< reads from a file"),
+    pytest.param("echo b a > a\ncat < a > b\ncat b\n", "b a\n", id="< and > together"),
+    pytest.param("> a echo hi\ncat a\n", "hi\n", id="> before the command"),
+    pytest.param("echo a > f b\ncat f\n", "a b\n", id="> between arguments"),
+    pytest.param("echo one > a\necho two\n", "two\n",
+                 id="the shell's own stdout is unchanged"),
+    pytest.param("cat < none\necho still here\n",
+                 "myshell: none: No such file or directory\nstill here\n",
+                 id="< missing file"),
+    pytest.param("echo x > /no/such/dir/f\necho still here\n",
+                 "myshell: /no/such/dir/f: No such file or directory\nstill here\n",
+                 id="> unwritable path"),
+    pytest.param("ls >\n", "myshell: missing file name after < or >\n",
+                 id="missing file name"),
+    pytest.param("ls > a > b\n", "myshell: more than one < or > in a command\n",
+                 id="two outputs"),
+    pytest.param("> out\n", "myshell: no command before the redirection\n",
+                 id="no command"),
+    pytest.param("cd / > a\n", NO_BUILTIN_REDIRECT, id="built-in is refused"),
+])
+def test_redirection(run_shell, text, expected):
+    assert run_shell(text) == (expected, 0)
+
+
+def test_stderr_is_not_redirected(run_shell):
+    # The wording of ls errors differs between systems, so ask ls itself.
+    ls_error = subprocess.run(["ls", "/no/such/file"], capture_output=True, text=True).stderr
+    assert run_shell("ls /no/such/file > a\ncat a\n") == (ls_error, 0)
+
+
+def test_refused_builtin_redirect_creates_no_file(run_shell, tmp_path):
+    assert run_shell("cd / > a\n") == (NO_BUILTIN_REDIRECT, 0)
+    assert not (tmp_path / "a").exists()
+
+
+def test_new_file_has_mode_0644(run_shell, tmp_path):
+    # umask fixed, so the result is the same on every machine
+    assert run_shell("echo x > a\n", umask=0o022) == ("", 0)
+    assert stat.S_IMODE((tmp_path / "a").stat().st_mode) == 0o644
+
+
+def test_unreadable_input_file(run_shell, tmp_path):
+    locked = tmp_path / "locked"
+    locked.write_text("secret\n")
+    locked.chmod(0o000)
+    if os.access(locked, os.R_OK):  # root can read any file (e.g. inside Docker)
+        pytest.skip("this user can read the file anyway")
+    expected = "myshell: locked: Permission denied\nstill here\n"
+    assert run_shell("cat < locked\necho still here\n") == (expected, 0)
