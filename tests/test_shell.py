@@ -161,3 +161,73 @@ def test_unreadable_input_file(run_shell, tmp_path):
         pytest.skip("this user can read the file anyway")
     expected = "myshell: locked: Permission denied\nstill here\n"
     assert run_shell("cat < locked\necho still here\n") == (expected, 0)
+
+
+# ---- one pipe ----
+WRONG_SIDE = ("myshell: output of the left side goes to the pipe, "
+              "input of the right side comes from it\n")
+NOT_FOUND = "myshell: nosuchcmd: No such file or directory\n"
+MISSING_COMMAND = "myshell: missing command next to |\n"
+ONE_PIPE = "myshell: only one | is supported\n"
+
+
+@pytest.mark.parametrize("text, expected", [
+    pytest.param("echo hi | cat\n", "hi\n", id="echo into cat"),
+    pytest.param("echo one two three | tr a-z A-Z\n", "ONE TWO THREE\n",
+                 id="data flows through two programs"),
+    # the doubled backslash sends a real backslash-n to printf
+    pytest.param("printf b\\na\\n | sort\n", "a\nb\n", id="sort"),
+    pytest.param("printf ab\\ncd\\n | grep c\n", "cd\n", id="grep finds a line"),
+    pytest.param("echo piped | cat > a\ncat a\n", "piped\n", id="> on the right side"),
+    pytest.param("echo from file > a\ncat < a | tr a-z A-Z\n", "FROM FILE\n",
+                 id="< on the left side"),
+    pytest.param("echo abc > a\ncat < a | tr a-z A-Z > b\ncat b\n", "ABC\n",
+                 id="< left and > right"),
+    pytest.param("yes | head -1\n", "y\n", id="writer stops when reader quits"),
+    pytest.param("echo x | cat\necho after\n", "x\nafter\n",
+                 id="reader sees end-of-file"),
+    pytest.param("nosuchcmd | cat\necho after\n", NOT_FOUND + "after\n",
+                 id="left command not found"),
+    pytest.param("echo hi | nosuchcmd\necho after\n", NOT_FOUND + "after\n",
+                 id="right command not found"),
+    pytest.param("echo a | cat\necho b | cat\necho c | cat\n", "a\nb\nc\n",
+                 id="several pipes in a row"),
+    pytest.param("| cat\n", MISSING_COMMAND, id="missing left command"),
+    pytest.param("ls |\n", MISSING_COMMAND, id="missing right command"),
+    pytest.param("a | b | c\n", ONE_PIPE, id="two pipes are refused"),
+    pytest.param("echo hi > a | cat\n", WRONG_SIDE, id="> on the left is refused"),
+    pytest.param("echo hi | cat < a\n", WRONG_SIDE, id="< on the right is refused"),
+    pytest.param("cd / | cat\n", "myshell: built-ins can't be used in a pipeline\n",
+                 id="built-ins are refused"),
+    pytest.param("a | b | c\necho ok\n", ONE_PIPE + "ok\n",
+                 id="shell keeps running after a refused line"),
+])
+def test_pipe(run_shell, text, expected):
+    assert run_shell(text) == (expected, 0)
+
+
+def test_children_get_default_sigpipe(run_shell):
+    # CI runners start programs with SIGPIPE ignored. Python ignores it too, and
+    # restore_signals=False passes that on to the shell, which must reset it.
+    assert run_shell("yes | head -1\n", restore_signals=False) == ("y\n", 0)
+
+
+def test_pipe_with_more_data_than_the_buffer(run_shell):
+    # wc pads its number on macOS, so ask the system for the expected text.
+    expected = subprocess.run("head -c 1000000 /dev/zero | wc -c", shell=True,
+                              capture_output=True, text=True).stdout
+    assert run_shell("head -c 1000000 /dev/zero | wc -c\n") == (expected, 0)
+
+
+# ---- everything together ----
+def test_cd_redirect_and_pipe(run_shell, tmp_path):
+    text = (f"cd {tmp_path}\n"
+            "printf banana\\napple\\n > fruit\n"
+            "cat < fruit | tr a-z A-Z > upper\n"
+            "cat upper\n")
+    assert run_shell(text) == ("BANANA\nAPPLE\n", 0)
+
+
+def test_pipe_into_a_file_and_back(run_shell):
+    text = "printf b\\na\\n | sort > sorted\ncat < sorted | cat\n"
+    assert run_shell(text) == ("a\nb\n", 0)
