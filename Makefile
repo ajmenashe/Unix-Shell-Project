@@ -12,6 +12,8 @@
 # ---- compiler settings ----
 CC       := gcc
 CFLAGS   := -std=c11 -Wall -Wextra -Werror -g
+# Python with pytest, for the shell tests (e.g. PYTHON=.venv/bin/python)
+PYTHON   ?= python3
 # -MMD -MP: also write a .d file listing the headers each .c includes
 DEPFLAGS := -MMD -MP
 
@@ -52,12 +54,12 @@ $(TEST_PARSE): tests/test_parse.c src/parse.o
 # Unit tests first, then the shell tests.
 test: $(BIN) $(TEST_PARSE)
 	./$(TEST_PARSE)
-	bash tests/run_tests.sh ./$(BIN)
+	SHELL_BIN=./$(BIN) $(PYTHON) -m pytest -v tests
 
 # Every test also becomes a memory test: any leak or memory error fails it.
 valgrind: $(BIN) $(TEST_PARSE)
 	$(VALGRIND) ./$(TEST_PARSE)
-	RUNNER="$(VALGRIND)" bash tests/run_tests.sh ./$(BIN)
+	RUNNER="$(VALGRIND)" SHELL_BIN=./$(BIN) $(PYTHON) -m pytest -v tests
 
 # Rebuild everything with the sanitizers, run the tests, then clean so the
 # next plain `make` does not reuse sanitizer objects.
